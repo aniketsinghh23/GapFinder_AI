@@ -5,6 +5,7 @@ from models.topic import Topic
 from routes.auth_routes import get_active_user
 from services.diagnosis_service import recalculate_revision_plan
 from services.rag_service import retrieve_relevant_chunks, stream_explain_topic
+from security import limiter, sanitize_input
 
 study_bp = Blueprint("study", __name__, url_prefix="/api/study")
 
@@ -59,6 +60,7 @@ def get_progress():
 
 
 @study_bp.route("/explain", methods=["POST"])
+@limiter.limit("25 per minute")
 def explain_topic():
     """Stream RAG-grounded topic explanation (compatible with Vercel AI SDK text streaming)."""
     user = get_active_user()

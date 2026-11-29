@@ -5,17 +5,19 @@ from email.mime.multipart import MIMEMultipart
 from datetime import datetime, timezone
 from flask import Blueprint, request, jsonify
 from routes.auth_routes import get_active_user
+from security import limiter, sanitize_input
 
 feedback_bp = Blueprint("feedback", __name__, url_prefix="/api")
 
 
 @feedback_bp.route("/feedback", methods=["POST"])
+@limiter.limit("5 per hour")
 def submit_feedback():
     user = get_active_user()
     data = request.get_json(silent=True) or {}
-    category = (data.get("category") or "Bug / Issue").strip()
-    subject = (data.get("subject") or "User Feedback").strip()
-    message = (data.get("message") or "").strip()
+    category = sanitize_input((data.get("category") or "Bug / Issue").strip(), max_length=100)
+    subject = sanitize_input((data.get("subject") or "User Feedback").strip(), max_length=150)
+    message = sanitize_input((data.get("message") or "").strip(), max_length=5000)
 
     if not message or len(message) < 10:
         return jsonify({"error": "Please provide a detailed feedback or issue description (min 10 characters)."}), 400

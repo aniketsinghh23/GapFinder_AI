@@ -15,12 +15,16 @@ class User(db.Model):
     hours_studied = db.Column(db.Float, default=0.0)
     weekly_hours_delta = db.Column(db.Float, default=0.0)
     study_streak = db.Column(db.Integer, default=0)
+    auth_provider = db.Column(db.String(32), default="local")
+    avatar_url = db.Column(db.String(512), nullable=True)
     created_at = db.Column(db.DateTime, default=lambda: datetime.now(timezone.utc))
 
     def set_password(self, password: str) -> None:
         self.password_hash = generate_password_hash(password)
 
     def check_password(self, password: str) -> bool:
+        if not self.password_hash:
+            return False
         return check_password_hash(self.password_hash, password)
 
     def to_dict(self) -> dict:
@@ -33,4 +37,6 @@ class User(db.Model):
             "hours_studied": self.hours_studied,
             "weekly_hours_delta": self.weekly_hours_delta,
             "study_streak": self.study_streak,
+            "auth_provider": self.auth_provider or "local",
+            "avatar_url": self.avatar_url,
         }

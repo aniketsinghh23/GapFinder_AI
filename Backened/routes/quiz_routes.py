@@ -8,17 +8,19 @@ from models.topic import Topic
 from routes.auth_routes import get_active_user
 from services.quiz_service import generate_diagnostic_quiz, analyze_diagnostic_results_with_groq
 from services.diagnosis_service import update_topic_diagnosis
+from security import limiter, sanitize_input
 
 quiz_bp = Blueprint("quiz", __name__, url_prefix="/api/quiz")
 
 
 @quiz_bp.route("/generate", methods=["POST"])
+@limiter.limit("20 per minute")
 def generate_quiz():
     user = get_active_user()
     data = request.get_json(silent=True) or {}
-    topic_name = (data.get("topic") or "").strip()
-    subject = (data.get("subject") or "").strip()
-    mode = (data.get("mode") or "comprehensive").strip()  # "comprehensive" | "weak_areas" | "single_topic"
+    topic_name = sanitize_input((data.get("topic") or "").strip(), max_length=150)
+    subject = sanitize_input((data.get("subject") or "").strip(), max_length=100)
+    mode = sanitize_input((data.get("mode") or "comprehensive").strip(), max_length=50)
     try:
         num_questions = int(data.get("num_questions", 15))
     except (TypeError, ValueError):

@@ -1,4 +1,4 @@
-const API_BASE = '/api';
+const API_BASE = (import.meta.env.VITE_API_URL || '/api').replace(/\/$/, '');
 
 function getHeaders(extra = {}) {
   return {
@@ -7,7 +7,7 @@ function getHeaders(extra = {}) {
 }
 
 export async function apiGet(path) {
-  const res = await fetch(`${API_BASE}${path}`, { headers: getHeaders(), credentials: 'same-origin' });
+  const res = await fetch(`${API_BASE}${path}`, { headers: getHeaders(), credentials: 'include' });
   if (!res.ok) throw new Error(await res.text());
   return res.json();
 }
@@ -17,7 +17,7 @@ export async function apiPost(path, body = {}) {
     method: 'POST',
     headers: getHeaders({ 'Content-Type': 'application/json' }),
     body: JSON.stringify(body),
-    credentials: 'same-origin',
+    credentials: 'include',
   });
   if (!res.ok) throw new Error(await res.text());
   return res.json();
@@ -28,7 +28,7 @@ export async function apiPatch(path, body = {}) {
     method: 'PATCH',
     headers: getHeaders({ 'Content-Type': 'application/json' }),
     body: JSON.stringify(body),
-    credentials: 'same-origin',
+    credentials: 'include',
   });
   if (!res.ok) throw new Error(await res.text());
   return res.json();
@@ -38,7 +38,7 @@ export async function apiDelete(path) {
   const res = await fetch(`${API_BASE}${path}`, {
     method: 'DELETE',
     headers: getHeaders(),
-    credentials: 'same-origin',
+    credentials: 'include',
   });
   if (!res.ok) throw new Error(await res.text());
   return res.json();
@@ -49,7 +49,7 @@ export async function apiUpload(path, formData) {
     method: 'POST',
     headers: getHeaders(),
     body: formData,
-    credentials: 'same-origin',
+    credentials: 'include',
   });
   if (!res.ok) throw new Error(await res.text());
   return res.json();
@@ -60,7 +60,7 @@ export async function streamExplain(query, subject, onChunk) {
     method: 'POST',
     headers: getHeaders({ 'Content-Type': 'application/json' }),
     body: JSON.stringify({ query, subject }),
-    credentials: 'same-origin',
+    credentials: 'include',
   });
   if (!res.ok || !res.body) throw new Error('Streaming failed');
 

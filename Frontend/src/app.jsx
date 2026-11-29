@@ -35,6 +35,10 @@ export default function App() {
   };
 
   useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('auth_success') === 'google') {
+      window.history.replaceState({}, document.title, window.location.pathname);
+    }
     apiGet('/auth/me')
       .then((res) => {
         if (res?.user) setCurrentUser(res.user);

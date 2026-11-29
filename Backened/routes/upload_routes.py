@@ -10,6 +10,7 @@ from models.topic import Topic
 from routes.auth_routes import get_active_user
 from services.pdf_service import extract_pages, chunk_pages
 from services.rag_service import embed_text, generate_json_with_groq
+from security import limiter, sanitize_input, validate_file_security
 
 upload_bp = Blueprint("upload", __name__, url_prefix="/api")
 
@@ -24,29 +25,33 @@ def list_materials():
 
 
 @upload_bp.route("/materials", methods=["POST"])
+@limiter.limit("15 per minute")
 def upload_material():
     user = get_active_user()
     if "file" not in request.files:
         return jsonify({"error": "No file provided"}), 400
 
     file = request.files["file"]
-    if not file.filename:
-        return jsonify({"error": "Empty filename"}), 400
+    is_valid, validation_msg = validate_file_security(file, ALLOWED_EXTENSIONS)
+    if not is_valid:
+        return jsonify({"error": validation_msg}), 400
 
     ext = os.path.splitext(file.filename)[1].lower()
-    if ext not in ALLOWED_EXTENSIONS:
-        return jsonify({"error": "Only PDF and TXT files are supported"}), 400
-
-    safe_name = secure_filename(file.filename)
+    safe_name = secure_filename(file.filename) or f"document_{uuid.uuid4().hex[:6]}{ext}"
     upload_dir = current_app.config["UPLOAD_FOLDER"]
     os.makedirs(upload_dir, exist_ok=True)
     saved_name = f"{user.id}_{uuid.uuid4().hex}_{safe_name}"
     saved_path = os.path.join(upload_dir, saved_name)
+
+    # Path traversal verification
+    if not os.path.abspath(saved_path).startswith(os.path.abspath(upload_dir)):
+        return jsonify({"error": "Illegal file path detected"}), 400
+
     file.save(saved_path)
 
-    subject = (request.form.get("subject") or "General").strip()
-    category = (request.form.get("category") or "Study Notes").strip()
-    title = (request.form.get("title") or os.path.splitext(safe_name)[0]).strip()
+    subject = sanitize_input((request.form.get("subject") or "General").strip(), max_length=100)
+    category = sanitize_input((request.form.get("category") or "Study Notes").strip(), max_length=100)
+    title = sanitize_input((request.form.get("title") or os.path.splitext(safe_name)[0]).strip(), max_length=150)
 
     try:
         pages = extract_pages(saved_path)
@@ -123,6 +128,7 @@ def upload_material():
 
 
 @upload_bp.route("/materials/text", methods=["POST"])
+@limiter.limit("15 per minute")
 def upload_text_material():
     """Ingest pasted syllabus or study notes directly into the RAG pipeline."""
     user = get_active_user()
@@ -133,9 +139,9 @@ def upload_text_material():
     if len(content) > 500_000:
         return jsonify({"error": "Pasted study material is too long."}), 413
 
-    subject = (data.get("subject") or "General").strip()
-    category = (data.get("category") or "Study Notes").strip()
-    title = (data.get("title") or f"{subject} Notes").strip()
+    subject = sanitize_input((data.get("subject") or "General").strip(), max_length=100)
+    category = sanitize_input((data.get("category") or "Study Notes").strip(), max_length=100)
+    title = sanitize_input((data.get("title") or f"{subject} Notes").strip(), max_length=150)
 
     # Split into ~650-char chunks with page 1 metadata
     step = 650
