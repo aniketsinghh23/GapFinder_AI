@@ -41,7 +41,10 @@ def create_app() -> Flask:
     app.config["SESSION_COOKIE_SECURE"] = is_production or os.getenv("COOKIE_SECURE", "").lower() in {"1", "true", "yes"}
     app.config["PERMANENT_SESSION_LIFETIME"] = 86400 * 7
     app.config["MAX_CONTENT_LENGTH"] = int(os.getenv("MAX_UPLOAD_MB", "10")) * 1024 * 1024
-    app.config["SQLALCHEMY_DATABASE_URI"] = os.getenv("DATABASE_URL", f"sqlite:///{db_path}")
+    raw_db_url = os.getenv("DATABASE_URL", f"sqlite:///{db_path}")
+    if raw_db_url.startswith("postgres://"):
+        raw_db_url = raw_db_url.replace("postgres://", "postgresql://", 1)
+    app.config["SQLALCHEMY_DATABASE_URI"] = raw_db_url
     app.config["SQLALCHEMY_TRACK_MODIFICATIONS"] = False
     upload_folder = os.getenv("UPLOAD_FOLDER", os.path.join(BASE_DIR, "uploads"))
     os.makedirs(upload_folder, exist_ok=True)
