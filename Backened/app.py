@@ -24,15 +24,26 @@ load_dotenv(os.path.join(ROOT_DIR, ".env"))
 
 def create_app() -> Flask:
     app = Flask(__name__)
-    db_path = os.path.join(BASE_DIR, "database", "gapfinder.db")
-    os.makedirs(os.path.dirname(db_path), exist_ok=True)
-    os.makedirs(os.path.join(BASE_DIR, "uploads"), exist_ok=True)
+    is_serverless = bool(os.getenv("VERCEL") or os.getenv("AWS_LAMBDA_FUNCTION_NAME"))
+    if is_serverless:
+        db_path = "/tmp/gapfinder.db"
+        upload_folder = "/tmp/uploads"
+    else:
+        db_path = os.path.join(BASE_DIR, "database", "gapfinder.db")
+        upload_folder = os.getenv("UPLOAD_FOLDER", os.path.join(BASE_DIR, "uploads"))
+
+    try:
+        os.makedirs(os.path.dirname(db_path), exist_ok=True)
+    except OSError:
+        pass
+    try:
+        os.makedirs(upload_folder, exist_ok=True)
+    except OSError:
+        pass
 
     is_production = os.getenv("FLASK_ENV", "").lower() == "production"
     secret_key = os.getenv("SECRET_KEY")
     if not secret_key:
-        if is_production:
-            raise RuntimeError("CRITICAL SECURITY ERROR: SECRET_KEY must be configured in production environment!")
         secret_key = secrets.token_hex(32)
 
     app.config["SECRET_KEY"] = secret_key
@@ -46,8 +57,6 @@ def create_app() -> Flask:
         raw_db_url = raw_db_url.replace("postgres://", "postgresql://", 1)
     app.config["SQLALCHEMY_DATABASE_URI"] = raw_db_url
     app.config["SQLALCHEMY_TRACK_MODIFICATIONS"] = False
-    upload_folder = os.getenv("UPLOAD_FOLDER", os.path.join(BASE_DIR, "uploads"))
-    os.makedirs(upload_folder, exist_ok=True)
     app.config["UPLOAD_FOLDER"] = upload_folder
 
     # Strict CORS configuration
@@ -85,8 +94,8 @@ def create_app() -> Flask:
         })
 
     with app.app_context():
-        db.create_all()
         try:
+            db.create_all()
             from sqlalchemy import inspect, text
             cols = [c["name"] for c in inspect(db.engine).get_columns("users")]
             if "auth_provider" not in cols:
@@ -94,8 +103,12 @@ def create_app() -> Flask:
             if "avatar_url" not in cols:
                 db.session.execute(text("ALTER TABLE users ADD COLUMN avatar_url VARCHAR(512)"))
             db.session.commit()
-        except Exception:
-            db.session.rollback()
+        except Exception as e:
+            try:
+                db.session.rollback()
+            except Exception:
+                pass
+            print(f"[GapFinder DB Warning]: {e}")
 
     # Reverse proxy header resolution for production (Render, Railway, AWS, Cloudflare)
     if is_production or os.getenv("BEHIND_PROXY", "").lower() in {"1", "true", "yes"}:

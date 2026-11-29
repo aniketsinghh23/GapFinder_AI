@@ -60,6 +60,11 @@ def get_frontend_redirect_url() -> str:
     frontend_url = os.getenv("FRONTEND_URL")
     if frontend_url:
         return frontend_url.rstrip("/")
+    try:
+        if request and request.host_url:
+            return request.host_url.rstrip("/")
+    except Exception:
+        pass
     origins = os.getenv("FRONTEND_ORIGINS", "http://localhost:5173").split(",")
     return origins[0].strip().rstrip("/")
 

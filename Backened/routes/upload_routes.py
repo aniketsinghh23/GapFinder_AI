@@ -38,8 +38,15 @@ def upload_material():
 
     ext = os.path.splitext(file.filename)[1].lower()
     safe_name = secure_filename(file.filename) or f"document_{uuid.uuid4().hex[:6]}{ext}"
-    upload_dir = current_app.config["UPLOAD_FOLDER"]
-    os.makedirs(upload_dir, exist_ok=True)
+    upload_dir = current_app.config.get("UPLOAD_FOLDER", "/tmp/uploads")
+    try:
+        os.makedirs(upload_dir, exist_ok=True)
+    except OSError:
+        upload_dir = "/tmp/uploads"
+        try:
+            os.makedirs(upload_dir, exist_ok=True)
+        except OSError:
+            pass
     saved_name = f"{user.id}_{uuid.uuid4().hex}_{safe_name}"
     saved_path = os.path.join(upload_dir, saved_name)
 
