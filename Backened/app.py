@@ -1,9 +1,24 @@
 import os
+import sys
 import secrets
+
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+ROOT_DIR = os.path.dirname(BASE_DIR)
+
+# Guarantee Backened root is first in Python search path for Vercel Serverless
+if BASE_DIR not in sys.path:
+    sys.path.insert(0, BASE_DIR)
+if ROOT_DIR not in sys.path:
+    sys.path.insert(1, ROOT_DIR)
+
 from flask import Flask, jsonify
 from flask_cors import CORS
 from dotenv import load_dotenv
 from werkzeug.middleware.proxy_fix import ProxyFix
+
+# Load environment variables from Backened/.env or project root .env
+load_dotenv(os.path.join(BASE_DIR, ".env"))
+load_dotenv(os.path.join(ROOT_DIR, ".env"))
 
 from models import db
 from routes.auth_routes import auth_bp
@@ -13,13 +28,6 @@ from routes.diagnosis_routes import diagnosis_bp
 from routes.study_routes import study_bp
 from routes.feedback_routes import feedback_bp
 from security import limiter, configure_security_headers, configure_error_shield
-
-BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-ROOT_DIR = os.path.dirname(BASE_DIR)
-
-# Load environment variables from Backened/.env or project root .env
-load_dotenv(os.path.join(BASE_DIR, ".env"))
-load_dotenv(os.path.join(ROOT_DIR, ".env"))
 
 
 def create_app() -> Flask:
@@ -85,6 +93,7 @@ def create_app() -> Flask:
     app.register_blueprint(feedback_bp)
 
     @app.route("/api/health", methods=["GET"])
+    @app.route("/health", methods=["GET"])
     def health():
         return jsonify({
             "status": "ok",
@@ -110,14 +119,25 @@ def create_app() -> Flask:
                 pass
             print(f"[GapFinder DB Warning]: {e}")
 
-    # Reverse proxy header resolution for production (Render, Railway, AWS, Cloudflare)
-    if is_production or os.getenv("BEHIND_PROXY", "").lower() in {"1", "true", "yes"}:
-        app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1, x_prefix=1)
+    # Ensure both /api/* and stripped /* paths route properly in serverless environments
+    class ApiFallbackMiddleware:
+        def __init__(self, wsgi):
+            self.wsgi = wsgi
+
+        def __call__(self, environ, start_response):
+            path = environ.get("PATH_INFO", "")
+            if not path.startswith("/api") and path not in {"/", "/health"}:
+                environ["PATH_INFO"] = f"/api{path}" if path.startswith("/") else f"/api/{path}"
+            return self.wsgi(environ, start_response)
+
+    app.wsgi_app = ApiFallbackMiddleware(app.wsgi_app)
+    app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1, x_prefix=1)
 
     return app
 
 
 app = create_app()
+handler = app
 
 if __name__ == "__main__":
     app.run(

@@ -115,10 +115,13 @@ def configure_security_headers(app: Flask):
             "geolocation=(), camera=(), microphone=(), payment=(), usb=(), accelerometer=(), gyroscope=()"
         )
 
-        # Content Security Policy (strict API configuration)
-        response.headers["Content-Security-Policy"] = (
-            "default-src 'none'; frame-ancestors 'none'; base-uri 'none';"
-        )
+        # Content Security Policy (adaptive for API and redirects)
+        if response.status_code in {301, 302, 303, 307, 308}:
+            pass
+        elif response.is_json:
+            response.headers["Content-Security-Policy"] = "default-src 'none'; frame-ancestors 'none'; base-uri 'none';"
+        else:
+            response.headers["Content-Security-Policy"] = "default-src 'self' https://accounts.google.com; frame-ancestors 'none';"
 
         # Strict-Transport-Security (HSTS) - enforce HTTPS when deployed or in production
         is_https = (
