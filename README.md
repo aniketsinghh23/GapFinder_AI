@@ -1186,7 +1186,7 @@ The central idea is:
 
 ## 👨‍💻 Contributors
 
-**Aniket & Team**
+**Aniket Singh**
 
 Built with curiosity, teamwork, and a mission to make studying smarter. 🌱
 
