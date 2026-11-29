@@ -1,0 +1,115 @@
+# ==============================================================================
+# GapFinder AI — Git Ignore Configuration
+# ==============================================================================
+
+# ------------------------------------------------------------------------------
+# Environment Variables & Sensitive Credentials
+# ------------------------------------------------------------------------------
+.env
+.env.*
+*.env
+!.env.example
+!example.env
+Backened/.env
+Frontend/.env
+Frontend/.env.local
+
+# ------------------------------------------------------------------------------
+# Python & Virtual Environments
+# ------------------------------------------------------------------------------
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+build/
+develop-eggs/
+dist/
+downloads/
+eggs/
+.eggs/
+lib/
+lib64/
+parts/
+sdist/
+var/
+wheels/
+*.egg-info/
+.installed.cfg
+*.egg
+
+# Virtual environments
+.venv/
+venv/
+ENV/
+env/
+env.bak/
+venv.bak/
+
+# ------------------------------------------------------------------------------
+# Node.js & Frontend Build Outputs
+# ------------------------------------------------------------------------------
+node_modules/
+Frontend/node_modules/
+Frontend/dist/
+dist/
+.npm/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+.pnpm-debug.log*
+
+# ------------------------------------------------------------------------------
+# Databases & Storage
+# ------------------------------------------------------------------------------
+*.db
+*.db-journal
+*.sqlite
+*.sqlite3
+Backened/database/*
+!Backened/database/.gitkeep
+
+# User Uploaded Documents & Test Artifacts
+Backened/uploads/*
+!Backened/uploads/.gitkeep
+uploads/
+
+# Logging & Transcripts
+*.log
+*.jsonl
+feedback_log.jsonl
+Backened/feedback_log.jsonl
+
+# ------------------------------------------------------------------------------
+# Temporary & Scratch Testing Files
+# ------------------------------------------------------------------------------
+scratch/
+tmp/
+temp/
+
+# ------------------------------------------------------------------------------
+# Operating System & IDE Configurations
+# ------------------------------------------------------------------------------
+# Windows
+Thumbs.db
+Thumbs.db:encryptable
+ehthumbs.db
+ehthumbs_vista.db
+[Dd]esktop.ini
+$RECYCLE.BIN/
+
+# macOS
+.DS_Store
+.AppleDouble
+.LSOverride
+._*
+
+# Editors & IDEs
+.vscode/*
+!.vscode/extensions.json
+.idea/
+*.sublime-project
+*.sublime-workspace
+*.swp
+*.swo
+*~
