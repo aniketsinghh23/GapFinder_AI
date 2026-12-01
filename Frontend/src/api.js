@@ -1,58 +1,83 @@
 const API_BASE = (import.meta.env.VITE_API_URL || '/api').replace(/\/$/, '');
+const TOKEN_STORAGE_KEY = 'gf_auth_token';
+
+function getStoredToken() {
+  try {
+    return window.localStorage.getItem(TOKEN_STORAGE_KEY) || '';
+  } catch {
+    return '';
+  }
+}
+
+function setStoredToken(token) {
+  try {
+    if (token) {
+      window.localStorage.setItem(TOKEN_STORAGE_KEY, token);
+    } else {
+      window.localStorage.removeItem(TOKEN_STORAGE_KEY);
+    }
+  } catch {
+    // Ignore storage errors in restricted browser contexts
+  }
+}
 
 function getHeaders(extra = {}) {
-  return {
-    ...extra,
-  };
+  const token = getStoredToken();
+  return token
+    ? { Authorization: `Bearer ${token}`, ...extra }
+    : { ...extra };
 }
 
-export async function apiGet(path) {
-  const res = await fetch(`${API_BASE}${path}`, { headers: getHeaders(), credentials: 'include' });
-  if (!res.ok) throw new Error(await res.text());
-  return res.json();
-}
-
-export async function apiPost(path, body = {}) {
+async function requestJson(path, options = {}) {
   const res = await fetch(`${API_BASE}${path}`, {
-    method: 'POST',
-    headers: getHeaders({ 'Content-Type': 'application/json' }),
-    body: JSON.stringify(body),
+    ...options,
+    headers: getHeaders(options.headers || {}),
     credentials: 'include',
   });
-  if (!res.ok) throw new Error(await res.text());
-  return res.json();
+  if (!res.ok) {
+    if (res.status === 401 && path === '/auth/me') {
+      setStoredToken('');
+    }
+    throw new Error(await res.text());
+  }
+  const data = await res.json();
+  if (path === '/auth/logout') {
+    setStoredToken('');
+  } else if (data && typeof data.token === 'string') {
+    setStoredToken(data.token);
+  }
+  return data;
 }
 
-export async function apiPatch(path, body = {}) {
-  const res = await fetch(`${API_BASE}${path}`, {
+export function apiGet(path) {
+  return requestJson(path, { method: 'GET' });
+}
+
+export function apiPost(path, body = {}) {
+  return requestJson(path, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+}
+
+export function apiPatch(path, body = {}) {
+  return requestJson(path, {
     method: 'PATCH',
-    headers: getHeaders({ 'Content-Type': 'application/json' }),
+    headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
-    credentials: 'include',
   });
-  if (!res.ok) throw new Error(await res.text());
-  return res.json();
 }
 
-export async function apiDelete(path) {
-  const res = await fetch(`${API_BASE}${path}`, {
-    method: 'DELETE',
-    headers: getHeaders(),
-    credentials: 'include',
-  });
-  if (!res.ok) throw new Error(await res.text());
-  return res.json();
+export function apiDelete(path) {
+  return requestJson(path, { method: 'DELETE' });
 }
 
-export async function apiUpload(path, formData) {
-  const res = await fetch(`${API_BASE}${path}`, {
+export function apiUpload(path, formData) {
+  return requestJson(path, {
     method: 'POST',
-    headers: getHeaders(),
     body: formData,
-    credentials: 'include',
   });
-  if (!res.ok) throw new Error(await res.text());
-  return res.json();
 }
 
 export async function streamExplain(query, subject, onChunk) {

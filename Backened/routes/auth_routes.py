@@ -4,7 +4,8 @@ import secrets
 import urllib.parse
 import urllib.request
 import urllib.error
-from flask import Blueprint, request, jsonify, session, abort, redirect
+from flask import Blueprint, request, jsonify, session, abort, redirect, current_app
+from itsdangerous import BadSignature, SignatureExpired, URLSafeTimedSerializer
 from models import db
 from models.user import User
 from security import limiter, sanitize_input
@@ -77,15 +78,51 @@ def get_google_redirect_uri() -> str:
     return f"{request.host_url.rstrip('/')}/api/auth/google/callback"
 
 
+def _token_serializer() -> URLSafeTimedSerializer:
+    return URLSafeTimedSerializer(current_app.config["SECRET_KEY"], salt="gapfinder-auth-v1")
+
+
+def create_auth_token(user_id: int) -> str:
+    """Create a signed stateless token mirroring the active Flask session."""
+    return _token_serializer().dumps({"uid": int(user_id)})
+
+
+def verify_auth_token(token: str, max_age: int = 86400 * 7) -> int | None:
+    """Validate a Bearer auth token and return the embedded user ID if valid."""
+    if not token:
+        return None
+    try:
+        payload = _token_serializer().loads(token, max_age=max_age)
+        uid = payload.get("uid") if isinstance(payload, dict) else None
+        return int(uid) if uid is not None else None
+    except (BadSignature, SignatureExpired, TypeError, ValueError):
+        return None
+
+
+def _establish_user_auth(user: User) -> str:
+    """Set a permanent Flask session cookie and return a signed Bearer token."""
+    session.clear()
+    session.permanent = True
+    session["user_id"] = user.id
+    return create_auth_token(user.id)
+
+
 def get_active_user() -> User:
-    """Resolve the signed-in user from the secure Flask session."""
+    """Resolve the signed-in user from Flask session cookie or Bearer token."""
     user_id = session.get("user_id")
+    if not user_id:
+        auth_header = request.headers.get("Authorization", "")
+        if auth_header.lower().startswith("bearer "):
+            user_id = verify_auth_token(auth_header[7:].strip())
     if not user_id:
         abort(401, description="Authentication required")
     user = db.session.get(User, int(user_id))
     if not user:
         session.clear()
         abort(401, description="Authentication required")
+    if session.get("user_id") != user.id:
+        session.permanent = True
+        session["user_id"] = user.id
     return user
 
 
@@ -106,9 +143,8 @@ def demo_login():
     user.set_password("guest12345")
     db.session.add(user)
     db.session.commit()
-    session.clear()
-    session["user_id"] = user.id
-    return jsonify({"user": user.to_dict()})
+    token = _establish_user_auth(user)
+    return jsonify({"user": user.to_dict(), "token": token})
 
 
 @auth_bp.route("/login", methods=["POST"])
@@ -120,9 +156,8 @@ def login():
     user = User.query.filter_by(email=email).first()
     if not user or not user.check_password(password):
         return jsonify({"error": "Invalid email or password"}), 401
-    session.clear()
-    session["user_id"] = user.id
-    return jsonify({"user": user.to_dict()})
+    token = _establish_user_auth(user)
+    return jsonify({"user": user.to_dict(), "token": token})
 
 
 @auth_bp.route("/register", methods=["POST"])
@@ -158,9 +193,8 @@ def register():
     user.set_password(password)
     db.session.add(user)
     db.session.commit()
-    session.clear()
-    session["user_id"] = user.id
-    return jsonify({"user": user.to_dict()}), 201
+    token = _establish_user_auth(user)
+    return jsonify({"user": user.to_dict(), "token": token}), 201
 
 
 @auth_bp.route("/logout", methods=["POST"])
@@ -183,7 +217,7 @@ def profile():
         if data.get("active_course"):
             user.active_course = data["active_course"].strip()
         db.session.commit()
-    return jsonify({"user": user.to_dict()})
+    return jsonify({"user": user.to_dict(), "token": create_auth_token(user.id)})
 
 
 @auth_bp.route("/google/config", methods=["GET"])
@@ -296,8 +330,7 @@ def google_callback():
             user.avatar_url = picture
 
     db.session.commit()
-    session.clear()
-    session["user_id"] = user.id
+    _establish_user_auth(user)
 
     return redirect(f"{frontend_url}/?auth_success=google")
 
@@ -346,7 +379,6 @@ def google_token_verify():
             user.avatar_url = picture
 
     db.session.commit()
-    session.clear()
-    session["user_id"] = user.id
+    token = _establish_user_auth(user)
 
-    return jsonify({"user": user.to_dict()})
+    return jsonify({"user": user.to_dict(), "token": token})

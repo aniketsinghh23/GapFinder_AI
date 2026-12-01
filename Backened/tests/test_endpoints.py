@@ -211,6 +211,31 @@ class GapFinderAllEndpointsTest(unittest.TestCase):
         self.assertEqual(fb.status_code, 201)
         self.assertTrue(fb.get_json()["success"])
 
+    def test_07_bearer_token_fallback_without_cookies(self):
+        res = self.client.post("/api/auth/demo")
+        self.assertEqual(res.status_code, 200)
+        token = res.get_json().get("token")
+        self.assertTrue(token)
+
+        # Fresh client with zero cookies simulates serverless container without session cookie
+        cookieless_client = self.app.test_client()
+        me = cookieless_client.get("/api/auth/me", headers={"Authorization": f"Bearer {token}"})
+        self.assertEqual(me.status_code, 200)
+
+        pdf = fitz.open()
+        page = pdf.new_page()
+        page.insert_text((72, 72), "Bearer token fallback keeps serverless uploads authenticated.")
+        pdf_bytes = pdf.tobytes()
+        pdf.close()
+
+        up = cookieless_client.post(
+            "/api/materials",
+            data={"file": (io.BytesIO(pdf_bytes), "token_test.pdf"), "subject": "Cloud"},
+            headers={"Authorization": f"Bearer {token}"},
+            content_type="multipart/form-data",
+        )
+        self.assertEqual(up.status_code, 201)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1,5 +1,6 @@
 import os
 import sys
+import hashlib
 import secrets
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -50,14 +51,29 @@ def create_app() -> Flask:
         pass
 
     is_production = os.getenv("FLASK_ENV", "").lower() == "production"
-    secret_key = os.getenv("SECRET_KEY")
+    secret_key = (os.getenv("SECRET_KEY") or "").strip()
     if not secret_key:
-        secret_key = secrets.token_hex(32)
+        # Derive a deterministic secret across Vercel serverless containers from persistent env config
+        seed = "|".join(
+            part
+            for part in (
+                os.getenv("DATABASE_URL", ""),
+                os.getenv("GROQ_API_KEY", ""),
+                os.getenv("GOOGLE_CLIENT_SECRET", ""),
+                os.getenv("VERCEL_PROJECT_ID", ""),
+                BASE_DIR,
+            )
+            if part
+        )
+        secret_key = hashlib.sha256(seed.encode("utf-8")).hexdigest() if seed else secrets.token_hex(32)
 
     app.config["SECRET_KEY"] = secret_key
     app.config["SESSION_COOKIE_HTTPONLY"] = True
     app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
-    app.config["SESSION_COOKIE_SECURE"] = is_production or os.getenv("COOKIE_SECURE", "").lower() in {"1", "true", "yes"}
+    app.config["SESSION_COOKIE_PATH"] = "/"
+    app.config["SESSION_COOKIE_SECURE"] = bool(
+        is_production or is_serverless or os.getenv("COOKIE_SECURE", "").lower() in {"1", "true", "yes"}
+    )
     app.config["PERMANENT_SESSION_LIFETIME"] = 86400 * 7
     app.config["MAX_CONTENT_LENGTH"] = int(os.getenv("MAX_UPLOAD_MB", "10")) * 1024 * 1024
     raw_db_url = os.getenv("DATABASE_URL", f"sqlite:///{db_path}")
@@ -99,7 +115,8 @@ def create_app() -> Flask:
             "status": "ok",
             "service": "GapFinder AI Backend",
             "security": "hardened",
-            "environment": "production" if is_production else "development"
+            "environment": "production" if is_production else "development",
+            "db_backend": "postgresql" if raw_db_url.startswith("postgresql") else "sqlite",
         })
 
     with app.app_context():
