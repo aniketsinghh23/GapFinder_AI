@@ -105,13 +105,6 @@ export default function LoginPage({ onBackHome, onAuthenticated }) {
                   <ArrowRight size={18} />
                 </button>
               </div>
-
-              <div className="auth-divider">or continue with</div>
-
-              <button type="button" className="btn-google" onClick={handleGoogleAuth}>
-                <GoogleIcon />
-                <span>Continue with Google</span>
-              </button>
             </>
           ) : (
             <>
