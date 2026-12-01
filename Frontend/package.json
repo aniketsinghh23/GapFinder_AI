@@ -12,6 +12,7 @@
     "@ai-sdk/react": "^1.2.12",
     "ai": "^4.3.16",
     "lucide-react": "^0.487.0",
+    "pdfjs-dist": "^6.5.438",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
     "recharts": "^2.15.3"

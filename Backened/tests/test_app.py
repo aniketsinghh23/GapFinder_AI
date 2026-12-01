@@ -75,6 +75,31 @@ class GapFinderApiTests(unittest.TestCase):
         self.assertEqual(payload["material"]["file_type"], "PDF")
         self.assertGreater(payload["chunks_indexed"], 0)
 
+    def test_large_pdf_browser_extracted_pages_ingest(self):
+        self.client.post(
+            "/api/auth/login",
+            json={"email": "aniket@gapfinder.ai", "password": "demo1234"},
+        )
+        response = self.client.post(
+            "/api/materials/text",
+            json={
+                "title": "Large Textbook",
+                "subject": "OS",
+                "category": "Textbook",
+                "filename": "operating_systems.pdf",
+                "file_type": "PDF",
+                "pages": [
+                    {"page": 1, "text": "Virtual memory decouples logical addresses seen by processes from physical RAM frames."},
+                    {"page": 2, "text": "Page faults trigger the operating system kernel to load missing pages from backing store."},
+                ],
+            },
+        )
+        self.assertEqual(response.status_code, 201)
+        payload = response.get_json()
+        self.assertEqual(payload["material"]["file_type"], "PDF")
+        self.assertEqual(payload["material"]["page_count"], 2)
+        self.assertGreaterEqual(payload["chunks_indexed"], 2)
+
 
 if __name__ == "__main__":
     unittest.main()

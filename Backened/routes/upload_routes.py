@@ -15,6 +15,100 @@ from security import limiter, sanitize_input, validate_file_security
 upload_bp = Blueprint("upload", __name__, url_prefix="/api")
 
 ALLOWED_EXTENSIONS = {".pdf", ".txt"}
+MAX_TEXT_INGEST_CHARS = 600_000
+
+
+def _sanitize_safe_filename(raw_name: str, fallback_ext: str = ".txt") -> str:
+    """Ensure a safe filename while preserving extension for Unicode names."""
+    ext = os.path.splitext(raw_name or "")[1].lower() or fallback_ext
+    safe_name = secure_filename(raw_name or "")
+    if not safe_name or not safe_name.lower().endswith(ext):
+        stem = (
+            os.path.splitext(safe_name)[0]
+            if safe_name and safe_name != ext.lstrip(".")
+            else f"document_{uuid.uuid4().hex[:6]}"
+        )
+        safe_name = f"{stem}{ext}"
+    return safe_name
+
+
+def _index_document_pages(
+    user,
+    pages: list[dict],
+    title: str,
+    subject: str,
+    category: str,
+    filename: str,
+    file_type: str,
+    unit_source_label: str,
+    chunk_size: int = 650,
+    overlap: int = 100,
+) -> tuple[Document, str, int]:
+    """Chunk pages, compute embeddings, extract main topic, and persist to DB."""
+    chunks = chunk_pages(pages, chunk_size=chunk_size, overlap=overlap)
+    doc = Document(
+        user_id=user.id,
+        title=title,
+        filename=filename,
+        category=category,
+        subject=subject,
+        file_type=file_type,
+        page_count=max(len(pages), 1),
+        chunk_count=len(chunks),
+    )
+    db.session.add(doc)
+    db.session.flush()
+
+    for ch in chunks:
+        vec = embed_text(ch["content"])
+        db.session.add(
+            DocumentChunk(
+                document_id=doc.id,
+                user_id=user.id,
+                page_number=ch["page_number"],
+                section_title=ch["section_title"],
+                content=ch["content"],
+                embedding_json=json.dumps(vec),
+            )
+        )
+
+    sample_text = "\n".join(c["content"] for c in chunks[:3])
+    topic_name = title
+    subtopics = [c["section_title"] for c in chunks[:3]]
+
+    llm_topics = generate_json_with_groq(
+        "Extract 1 main academic subject matter topic name and up to 4 core concept subtopics from the study material. "
+        "DO NOT extract professor names, department names, course codes, or grading policies. Only extract the academic topic to study. "
+        "Return JSON: {\"topic\": str, \"subtopics\": [str]}.",
+        f"Subject: {subject}\nTitle: {title}\nContent:\n{sample_text[:1500]}",
+    )
+    if llm_topics and llm_topics.get("topic"):
+        topic_name = llm_topics["topic"]
+        if isinstance(llm_topics.get("subtopics"), list):
+            subtopics = [str(s) for s in llm_topics["subtopics"][:4]]
+
+    existing_topic = Topic.query.filter_by(user_id=user.id, name=topic_name).first()
+    if not existing_topic:
+        db.session.add(
+            Topic(
+                user_id=user.id,
+                document_id=doc.id,
+                subject=subject,
+                unit_label=f"{subject} — {unit_source_label}",
+                name=topic_name,
+                subtopics_json=json.dumps(subtopics),
+                accuracy=50.0,
+                status="Medium",
+                modules_completed=1,
+                gaps_count=1,
+                strengths_json=json.dumps([f"Material indexed ({len(chunks)} searchable chunks)"]),
+                gaps_json=json.dumps(["Diagnostic quiz not yet completed for this material"]),
+                suggested_action=f"Run a diagnostic quiz on {topic_name}.",
+            )
+        )
+
+    db.session.commit()
+    return doc, topic_name, len(chunks)
 
 
 @upload_bp.route("/materials", methods=["GET"])
@@ -37,10 +131,7 @@ def upload_material():
         return jsonify({"error": validation_msg}), 400
 
     ext = os.path.splitext(file.filename)[1].lower()
-    safe_name = secure_filename(file.filename)
-    if not safe_name or not safe_name.lower().endswith(ext):
-        stem = os.path.splitext(safe_name)[0] if safe_name and safe_name != ext.lstrip(".") else f"document_{uuid.uuid4().hex[:6]}"
-        safe_name = f"{stem}{ext}"
+    safe_name = _sanitize_safe_filename(file.filename, fallback_ext=ext or ".pdf")
     upload_dir = current_app.config.get("UPLOAD_FOLDER", "/tmp/uploads")
     try:
         os.makedirs(upload_dir, exist_ok=True)
@@ -81,155 +172,80 @@ def upload_material():
             "error": "No readable text found in this PDF (it appears to be scanned/image-only). Please paste the text or upload a text-based PDF."
         }), 400
 
-    chunks = chunk_pages(pages)
-
-    doc = Document(
-        user_id=user.id,
+    doc, _topic_name, chunks_count = _index_document_pages(
+        user=user,
+        pages=pages,
         title=title,
-        filename=safe_name,
-        category=category,
         subject=subject,
+        category=category,
+        filename=safe_name,
         file_type=ext.replace(".", "").upper(),
-        page_count=max(len(pages), 1),
-        chunk_count=len(chunks),
+        unit_source_label="Uploaded Material",
+        chunk_size=650,
+        overlap=100,
     )
-    db.session.add(doc)
-    db.session.flush()
-
-    for ch in chunks:
-        vec = embed_text(ch["content"])
-        chunk_row = DocumentChunk(
-            document_id=doc.id,
-            user_id=user.id,
-            page_number=ch["page_number"],
-            section_title=ch["section_title"],
-            content=ch["content"],
-            embedding_json=json.dumps(vec),
-        )
-        db.session.add(chunk_row)
-
-    # Optionally extract a topic if none exists for this document's subject/title
-    sample_text = "\n".join(c["content"] for c in chunks[:3])
-    topic_name = title
-    subtopics = [c["section_title"] for c in chunks[:3]]
-
-    llm_topics = generate_json_with_groq(
-        "Extract 1 main academic subject matter topic name and up to 4 core concept subtopics from the study material. "
-        "DO NOT extract professor names, department names, course codes, or grading policies. Only extract the academic topic to study. "
-        "Return JSON: {\"topic\": str, \"subtopics\": [str]}.",
-        f"Subject: {subject}\nTitle: {title}\nContent:\n{sample_text[:1500]}",
-    )
-    if llm_topics and llm_topics.get("topic"):
-        topic_name = llm_topics["topic"]
-        if isinstance(llm_topics.get("subtopics"), list):
-            subtopics = [str(s) for s in llm_topics["subtopics"][:4]]
-
-    existing_topic = Topic.query.filter_by(user_id=user.id, name=topic_name).first()
-    if not existing_topic:
-        new_topic = Topic(
-            user_id=user.id,
-            document_id=doc.id,
-            subject=subject,
-            unit_label=f"{subject} — Uploaded Material",
-            name=topic_name,
-            subtopics_json=json.dumps(subtopics),
-            accuracy=50.0,
-            status="Medium",
-            modules_completed=1,
-            gaps_count=1,
-            strengths_json=json.dumps([f"Material ingested ({len(chunks)} searchable chunks)"]),
-            gaps_json=json.dumps(["Diagnostic quiz not yet completed for this material"]),
-            suggested_action=f"Run a diagnostic quiz on {topic_name}.",
-        )
-        db.session.add(new_topic)
-
-    db.session.commit()
-    return jsonify({"material": doc.to_dict(), "chunks_indexed": len(chunks)}), 201
+    return jsonify({"material": doc.to_dict(), "chunks_indexed": chunks_count}), 201
 
 
 @upload_bp.route("/materials/text", methods=["POST"])
 @limiter.limit("15 per minute")
 def upload_text_material():
-    """Ingest pasted syllabus or study notes directly into the RAG pipeline."""
+    """Ingest pasted notes or browser-extracted PDF pages directly into the RAG pipeline."""
     user = get_active_user()
     data = request.get_json(silent=True) or {}
-    content = (data.get("content") or "").strip()
-    if len(content) < 40:
-        return jsonify({"error": "Please provide at least 40 characters of study notes or syllabus text."}), 400
-    if len(content) > 500_000:
-        return jsonify({"error": "Pasted study material is too long."}), 413
+
+    raw_pages = data.get("pages")
+    pages = []
+    if isinstance(raw_pages, list) and raw_pages:
+        total_chars = 0
+        for idx, item in enumerate(raw_pages, start=1):
+            if not isinstance(item, dict):
+                continue
+            page_text = (item.get("text") or "").strip()
+            if not page_text:
+                continue
+            try:
+                page_num = max(1, int(item.get("page", idx)))
+            except (TypeError, ValueError):
+                page_num = idx
+            total_chars += len(page_text)
+            if total_chars > MAX_TEXT_INGEST_CHARS:
+                return jsonify({"error": f"Extracted study material exceeds {MAX_TEXT_INGEST_CHARS:,} characters."}), 413
+            pages.append({"page": page_num, "text": page_text})
+        if total_chars < 40:
+            return jsonify({
+                "error": "No readable text found in this PDF (it appears to be scanned/image-only). Please paste the text or upload a text-based PDF."
+            }), 400
+    else:
+        content = (data.get("content") or "").strip()
+        if len(content) < 40:
+            return jsonify({"error": "Please provide at least 40 characters of study notes or syllabus text."}), 400
+        if len(content) > MAX_TEXT_INGEST_CHARS:
+            return jsonify({"error": "Pasted study material is too long."}), 413
+        pages = [{"page": 1, "text": content}]
 
     subject = sanitize_input((data.get("subject") or "General").strip(), max_length=100)
     category = sanitize_input((data.get("category") or "Study Notes").strip(), max_length=100)
     title = sanitize_input((data.get("title") or f"{subject} Notes").strip(), max_length=150)
 
-    # Split into ~650-char chunks with page 1 metadata
-    step = 650
-    pages = [{"page": 1, "text": content}]
-    chunks = chunk_pages(pages, chunk_size=step, overlap=80)
+    requested_type = str(data.get("file_type") or ("PDF" if isinstance(raw_pages, list) and raw_pages else "TEXT")).upper()
+    file_type = "PDF" if requested_type == "PDF" else "TEXT"
+    default_ext = ".pdf" if file_type == "PDF" else ".txt"
+    safe_name = _sanitize_safe_filename(data.get("filename") or f"{title}{default_ext}", fallback_ext=default_ext)
 
-    doc = Document(
-        user_id=user.id,
+    doc, topic_name, chunks_count = _index_document_pages(
+        user=user,
+        pages=pages,
         title=title,
-        filename=f"{secure_filename(title) or 'notes'}.txt",
-        category=category,
         subject=subject,
-        file_type="TEXT",
-        page_count=1,
-        chunk_count=len(chunks),
+        category=category,
+        filename=safe_name,
+        file_type=file_type,
+        unit_source_label="Uploaded Material" if file_type == "PDF" else "Pasted Material",
+        chunk_size=650,
+        overlap=80,
     )
-    db.session.add(doc)
-    db.session.flush()
-
-    for ch in chunks:
-        vec = embed_text(ch["content"])
-        db.session.add(
-            DocumentChunk(
-                document_id=doc.id,
-                user_id=user.id,
-                page_number=ch["page_number"],
-                section_title=ch["section_title"],
-                content=ch["content"],
-                embedding_json=json.dumps(vec),
-            )
-        )
-
-    sample_text = "\n".join(c["content"] for c in chunks[:3])
-    topic_name = title
-    subtopics = [c["section_title"] for c in chunks[:3]]
-
-    llm_topics = generate_json_with_groq(
-        "Extract 1 main academic subject matter topic name and up to 4 core concept subtopics from the study material. "
-        "DO NOT extract professor names, department names, course codes, or grading policies. Only extract the academic topic to study. "
-        "Return JSON: {\"topic\": str, \"subtopics\": [str]}.",
-        f"Subject: {subject}\nTitle: {title}\nContent:\n{sample_text[:1500]}",
-    )
-    if llm_topics and llm_topics.get("topic"):
-        topic_name = llm_topics["topic"]
-        if isinstance(llm_topics.get("subtopics"), list):
-            subtopics = [str(s) for s in llm_topics["subtopics"][:4]]
-
-    existing_topic = Topic.query.filter_by(user_id=user.id, name=topic_name).first()
-    if not existing_topic:
-        new_topic = Topic(
-            user_id=user.id,
-            document_id=doc.id,
-            subject=subject,
-            unit_label=f"{subject} — Pasted Material",
-            name=topic_name,
-            subtopics_json=json.dumps(subtopics),
-            accuracy=50.0,
-            status="Medium",
-            modules_completed=1,
-            gaps_count=1,
-            strengths_json=json.dumps([f"Material indexed ({len(chunks)} RAG chunks ready)"]),
-            gaps_json=json.dumps(["Diagnostic quiz not yet completed for this material"]),
-            suggested_action=f"Run a diagnostic quiz on {topic_name}.",
-        )
-        db.session.add(new_topic)
-
-    db.session.commit()
-    return jsonify({"material": doc.to_dict(), "topic": topic_name, "chunks_indexed": len(chunks)}), 201
+    return jsonify({"material": doc.to_dict(), "topic": topic_name, "chunks_indexed": chunks_count}), 201
 
 
 @upload_bp.route("/materials/<int:doc_id>", methods=["DELETE"])

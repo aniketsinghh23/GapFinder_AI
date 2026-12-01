@@ -1,6 +1,9 @@
 import React, { useEffect, useState } from 'react';
 import { Upload, FileText, Trash2, GitBranch, Zap, ClipboardType } from 'lucide-react';
 import { apiGet, apiPost, apiUpload, apiDelete } from '../api';
+import { extractPdfPagesInBrowser } from '../utils/pdfExtract';
+
+const VERCEL_SAFE_UPLOAD_BYTES = 4.2 * 1024 * 1024;
 
 export default function Materials({ onStartQuiz }) {
   const [materials, setMaterials] = useState([]);
@@ -27,21 +30,46 @@ export default function Materials({ onStartQuiz }) {
   const handleFileUpload = async (e) => {
     e.preventDefault();
     if (!file) return;
-    if (file.size > 4.2 * 1024 * 1024) {
-      setMessage('File is larger than 4.2 MB (Vercel serverless upload limit). Please upload a smaller/compressed PDF or paste the text directly.');
+    const isPdf = file.name.toLowerCase().endsWith('.pdf') || file.type === 'application/pdf';
+    if (file.size > VERCEL_SAFE_UPLOAD_BYTES && !isPdf) {
+      setMessage('Text file exceeds the 4.2 MB upload limit. Please paste the text directly.');
       return;
     }
+
     try {
       setUploading(true);
       setMessage('');
       const chosenSubject = subject.trim() || 'General';
-      const formData = new FormData();
-      formData.append('file', file);
-      formData.append('subject', chosenSubject);
-      formData.append('category', category);
-      formData.append('title', title.trim() || file.name.replace(/\.[^/.]+$/, ''));
-      const res = await apiUpload('/materials', formData);
-      setMessage(`Indexed "${res.material.title}" (${res.chunks_indexed} searchable RAG chunks).`);
+      const chosenTitle = title.trim() || file.name.replace(/\.[^/.]+$/, '');
+      let res;
+
+      if (isPdf && file.size > VERCEL_SAFE_UPLOAD_BYTES) {
+        setMessage('Large PDF detected — extracting text in your browser before indexing...');
+        const { pages, totalChars, truncated } = await extractPdfPagesInBrowser(file);
+        if (!pages.length || totalChars < 40) {
+          setMessage('No readable text found in this PDF (it may be scanned/image-only). Please paste the text or use a text-based PDF.');
+          return;
+        }
+        res = await apiPost('/materials/text', {
+          pages,
+          title: chosenTitle,
+          subject: chosenSubject,
+          category,
+          filename: file.name,
+          file_type: 'PDF',
+        });
+        const suffix = truncated ? ' (indexed first 580k characters)' : '';
+        setMessage(`Indexed "${res.material.title}" (${res.chunks_indexed} searchable RAG chunks)${suffix}.`);
+      } else {
+        const formData = new FormData();
+        formData.append('file', file);
+        formData.append('subject', chosenSubject);
+        formData.append('category', category);
+        formData.append('title', chosenTitle);
+        res = await apiUpload('/materials', formData);
+        setMessage(`Indexed "${res.material.title}" (${res.chunks_indexed} searchable RAG chunks).`);
+      }
+
       setFile(null);
       setTitle('');
       setSubject('');
@@ -54,7 +82,7 @@ export default function Materials({ onStartQuiz }) {
       } catch {
         detail = err?.message && err.message.length < 220 ? err.message : '';
       }
-      setMessage(detail ? `Upload failed: ${detail}` : 'Upload failed. Please ensure the file is a valid PDF or TXT under 4.2 MB.');
+      setMessage(detail ? `Upload failed: ${detail}` : 'Upload failed. Please ensure the file is a valid PDF or TXT.');
     } finally {
       setUploading(false);
     }
