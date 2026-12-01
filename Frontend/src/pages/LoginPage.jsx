@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { ArrowLeft, ArrowRight, Eye, EyeOff } from 'lucide-react';
 import { apiPost } from '../api';
+import BrandLogo from '../components/BrandLogo';
 
 function GoogleIcon() {
   return (
@@ -82,7 +83,10 @@ export default function LoginPage({ onBackHome, onAuthenticated }) {
       </button>
 
       <main className="auth-main">
-        <div className="auth-brand">GapFinder AI</div>
+        <div className="auth-brand">
+          <BrandLogo size={68} />
+          <span>GapFinder AI</span>
+        </div>
         <section className="auth-glass-card">
           {!mode ? (
             <>

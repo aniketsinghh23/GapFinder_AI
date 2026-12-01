@@ -10,6 +10,7 @@ import {
   LogOut,
   X,
 } from 'lucide-react';
+import BrandLogo from './BrandLogo';
 
 const NAV_ITEMS = [
   { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
@@ -39,7 +40,10 @@ export default function Sidebar({ activePage, onNavigate, onLogout, isOpen, onCl
       <aside className={`sidebar ${isOpen ? 'open' : ''}`}>
         <div>
           <div className="brand" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-            <span className="brand-name">GapFinder AI</span>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+              <BrandLogo size={60} />
+              <span className="brand-name">GapFinder AI</span>
+            </div>
             <button className="icon-btn mobile-close-btn" onClick={onClose} aria-label="Close menu">
               <X size={17} />
             </button>
