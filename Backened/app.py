@@ -3,6 +3,7 @@ import re
 import sys
 import hashlib
 import secrets
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 ROOT_DIR = os.path.dirname(BASE_DIR)
@@ -93,13 +94,19 @@ def create_app() -> Flask:
             import psycopg  # noqa: F401
         except ImportError:
             raw_db_url = raw_db_url.replace("postgresql://", "postgresql+psycopg2://", 1)
-    if (
-        raw_db_url.startswith("postgresql")
-        and ("supabase.co" in raw_db_url or "supabase.com" in raw_db_url)
-        and "sslmode=" not in raw_db_url
-    ):
-        sep = "&" if "?" in raw_db_url else "?"
-        raw_db_url = f"{raw_db_url}{sep}sslmode=require"
+    if raw_db_url.startswith("postgresql"):
+        # Strip non-libpq query params added by Vercel/Supabase/Prisma (e.g. ?supa=base-pooler.x, pgbouncer=true)
+        parts = urlsplit(raw_db_url)
+        valid_pg_params = {
+            "sslmode", "sslcert", "sslkey", "sslrootcert", "sslcrl",
+            "connect_timeout", "application_name", "options",
+            "keepalives", "keepalives_idle", "keepalives_interval", "keepalives_count",
+            "target_session_attrs", "gssencmode", "channel_binding",
+        }
+        filtered_qs = [(k, v) for k, v in parse_qsl(parts.query, keep_blank_values=True) if k.lower() in valid_pg_params]
+        if ("supabase.co" in parts.netloc or "supabase.com" in parts.netloc) and not any(k.lower() == "sslmode" for k, _ in filtered_qs):
+            filtered_qs.append(("sslmode", "require"))
+        raw_db_url = urlunsplit((parts.scheme, parts.netloc, parts.path, urlencode(filtered_qs), parts.fragment))
 
     app.config["SQLALCHEMY_DATABASE_URI"] = raw_db_url
     app.config["SQLALCHEMY_TRACK_MODIFICATIONS"] = False
