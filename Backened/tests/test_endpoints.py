@@ -6,6 +6,7 @@ import uuid
 
 _TEST_DB = os.path.join(tempfile.gettempdir(), f"gapfinder_endpoints_{uuid.uuid4().hex[:8]}.db")
 os.environ["DATABASE_URL"] = f"sqlite:///{_TEST_DB}"
+os.environ["UPLOAD_FOLDER"] = os.path.join(tempfile.gettempdir(), "gapfinder_test_uploads")
 os.environ.setdefault("GROQ_API_KEY", "")
 
 import fitz

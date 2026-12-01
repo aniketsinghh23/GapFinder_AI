@@ -126,11 +126,8 @@ export default function HomePage({ onGoLogin }) {
         </nav>
 
         <div className="home-v2-header-actions">
-          <button type="button" className="home-ghost-btn" onClick={() => onGoLogin('login')}>
-            Sign in
-          </button>
           <button type="button" className="btn-primary home-cta-sm" onClick={() => onGoLogin('register')}>
-            <span>Start Free</span>
+            <span>Lets Begin</span>
             <ArrowRight size={14} />
           </button>
         </div>

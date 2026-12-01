@@ -66,8 +66,13 @@ yarn-error.log*
 *.db-journal
 *.sqlite
 *.sqlite3
+instance/
+Backened/instance/
 Backened/database/*
 !Backened/database/.gitkeep
+
+# Vercel Local CLI
+.vercel/
 
 # User Uploaded Documents & Test Artifacts
 Backened/uploads/*
@@ -86,6 +91,9 @@ Backened/feedback_log.jsonl
 scratch/
 tmp/
 temp/
+.pytest_cache/
+.coverage
+htmlcov/
 
 # ------------------------------------------------------------------------------
 # Operating System & IDE Configurations

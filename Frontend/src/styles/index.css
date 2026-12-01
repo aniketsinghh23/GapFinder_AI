@@ -2393,24 +2393,6 @@ textarea {
   gap: 10px;
 }
 
-.home-ghost-btn {
-  padding: 9px 16px;
-  border: 1px solid var(--border-strong);
-  border-radius: 12px;
-  background: rgba(255, 255, 255, 0.72);
-  color: var(--text-primary);
-  font-size: 13px;
-  font-weight: 600;
-  cursor: pointer;
-  transition: background-color 180ms ease, border-color 180ms ease, transform 180ms ease;
-}
-
-.home-ghost-btn:hover {
-  background: #ffffff;
-  border-color: var(--green-dark);
-  transform: translateY(-1px);
-}
-
 .home-cta-sm {
   padding: 9px 16px;
   border-radius: 12px;
@@ -3197,8 +3179,7 @@ textarea {
     min-height: 58px;
   }
 
-  .home-v2-nav,
-  .home-ghost-btn {
+  .home-v2-nav {
     display: none;
   }
 
