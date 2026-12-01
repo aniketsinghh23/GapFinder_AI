@@ -47,6 +47,34 @@ class GapFinderApiTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertNotIn("correct_index", response.get_data(as_text=True))
 
+    def test_pdf_upload_with_leading_bytes_and_unicode_name(self):
+        import io
+        import fitz
+
+        self.client.post(
+            "/api/auth/login",
+            json={"email": "aniket@gapfinder.ai", "password": "demo1234"},
+        )
+        doc = fitz.open()
+        page = doc.new_page()
+        page.insert_text((72, 72), "ACID transactions ensure atomicity, consistency, isolation, and durability.")
+        pdf_bytes = b"\xef\xbb\xbf  " + doc.tobytes()
+        doc.close()
+
+        response = self.client.post(
+            "/api/materials",
+            data={
+                "file": (io.BytesIO(pdf_bytes), "नोट्स.pdf"),
+                "subject": "DBMS",
+                "category": "Study Notes",
+            },
+            content_type="multipart/form-data",
+        )
+        self.assertEqual(response.status_code, 201)
+        payload = response.get_json()
+        self.assertEqual(payload["material"]["file_type"], "PDF")
+        self.assertGreater(payload["chunks_indexed"], 0)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -37,7 +37,10 @@ def upload_material():
         return jsonify({"error": validation_msg}), 400
 
     ext = os.path.splitext(file.filename)[1].lower()
-    safe_name = secure_filename(file.filename) or f"document_{uuid.uuid4().hex[:6]}{ext}"
+    safe_name = secure_filename(file.filename)
+    if not safe_name or not safe_name.lower().endswith(ext):
+        stem = os.path.splitext(safe_name)[0] if safe_name and safe_name != ext.lstrip(".") else f"document_{uuid.uuid4().hex[:6]}"
+        safe_name = f"{stem}{ext}"
     upload_dir = current_app.config.get("UPLOAD_FOLDER", "/tmp/uploads")
     try:
         os.makedirs(upload_dir, exist_ok=True)
@@ -68,6 +71,16 @@ def upload_material():
         except OSError:
             pass
         return jsonify({"error": "Could not read the uploaded PDF or TXT file"}), 400
+
+    if not pages:
+        try:
+            os.remove(saved_path)
+        except OSError:
+            pass
+        return jsonify({
+            "error": "No readable text found in this PDF (it appears to be scanned/image-only). Please paste the text or upload a text-based PDF."
+        }), 400
+
     chunks = chunk_pages(pages)
 
     doc = Document(

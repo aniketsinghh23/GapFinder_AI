@@ -27,6 +27,10 @@ export default function Materials({ onStartQuiz }) {
   const handleFileUpload = async (e) => {
     e.preventDefault();
     if (!file) return;
+    if (file.size > 4.2 * 1024 * 1024) {
+      setMessage('File is larger than 4.2 MB (Vercel serverless upload limit). Please upload a smaller/compressed PDF or paste the text directly.');
+      return;
+    }
     try {
       setUploading(true);
       setMessage('');
@@ -43,7 +47,14 @@ export default function Materials({ onStartQuiz }) {
       setSubject('');
       await loadData();
     } catch (err) {
-      setMessage('Upload failed. Please ensure the file is a valid PDF or TXT.');
+      let detail = '';
+      try {
+        const parsed = JSON.parse(err?.message || '');
+        detail = parsed?.error || '';
+      } catch {
+        detail = err?.message && err.message.length < 220 ? err.message : '';
+      }
+      setMessage(detail ? `Upload failed: ${detail}` : 'Upload failed. Please ensure the file is a valid PDF or TXT under 4.2 MB.');
     } finally {
       setUploading(false);
     }

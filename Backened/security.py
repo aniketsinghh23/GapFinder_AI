@@ -66,12 +66,12 @@ def validate_file_security(file_storage, allowed_extensions={".pdf", ".txt"}) ->
     if ext not in allowed_extensions:
         return False, f"Unsupported file type '{ext}'. Allowed: {', '.join(allowed_extensions)}"
 
-    # Read the first 512 bytes for magic number validation
-    header = file_storage.read(512)
+    # Read the first 1024 bytes for magic number validation (ISO 32000 allows %PDF- within first 1024 bytes)
+    header = file_storage.read(1024)
     file_storage.seek(0)  # Rewind file pointer for downstream consumers
 
     if ext == ".pdf":
-        if not header.startswith(b"%PDF-"):
+        if b"%PDF-" not in header:
             return False, "Invalid PDF: file does not match genuine PDF binary header structure."
 
     elif ext == ".txt":
