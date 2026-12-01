@@ -1,4 +1,5 @@
 import os
+import re
 import sys
 import hashlib
 import secrets
@@ -12,7 +13,7 @@ if BASE_DIR not in sys.path:
 if ROOT_DIR not in sys.path:
     sys.path.insert(1, ROOT_DIR)
 
-from flask import Flask, jsonify
+from flask import Flask, jsonify, request
 from flask_cors import CORS
 from dotenv import load_dotenv
 from werkzeug.middleware.proxy_fix import ProxyFix
@@ -75,12 +76,39 @@ def create_app() -> Flask:
         is_production or is_serverless or os.getenv("COOKIE_SECURE", "").lower() in {"1", "true", "yes"}
     )
     app.config["PERMANENT_SESSION_LIFETIME"] = 86400 * 7
-    app.config["MAX_CONTENT_LENGTH"] = int(os.getenv("MAX_UPLOAD_MB", "10")) * 1024 * 1024
-    raw_db_url = os.getenv("DATABASE_URL", f"sqlite:///{db_path}")
+    try:
+        max_upload_mb = int((os.getenv("MAX_UPLOAD_MB") or "10").strip())
+    except ValueError:
+        max_upload_mb = 10
+    app.config["MAX_CONTENT_LENGTH"] = max_upload_mb * 1024 * 1024
+
+    raw_db_url = (os.getenv("DATABASE_URL") or "").strip().strip('"').strip("'")
+    if not raw_db_url:
+        raw_db_url = f"sqlite:///{db_path}"
     if raw_db_url.startswith("postgres://"):
         raw_db_url = raw_db_url.replace("postgres://", "postgresql://", 1)
+    if raw_db_url.startswith("postgresql://"):
+        # SQLAlchemy 2.1+ defaults postgresql:// to psycopg3; route to psycopg2 if psycopg3 is absent
+        try:
+            import psycopg  # noqa: F401
+        except ImportError:
+            raw_db_url = raw_db_url.replace("postgresql://", "postgresql+psycopg2://", 1)
+    if (
+        raw_db_url.startswith("postgresql")
+        and ("supabase.co" in raw_db_url or "supabase.com" in raw_db_url)
+        and "sslmode=" not in raw_db_url
+    ):
+        sep = "&" if "?" in raw_db_url else "?"
+        raw_db_url = f"{raw_db_url}{sep}sslmode=require"
+
     app.config["SQLALCHEMY_DATABASE_URI"] = raw_db_url
     app.config["SQLALCHEMY_TRACK_MODIFICATIONS"] = False
+    if raw_db_url.startswith("postgresql"):
+        app.config["SQLALCHEMY_ENGINE_OPTIONS"] = {
+            "pool_pre_ping": True,
+            "pool_recycle": 300,
+            "connect_args": {"connect_timeout": 5},
+        }
     app.config["UPLOAD_FOLDER"] = upload_folder
 
     # Strict CORS configuration
@@ -108,33 +136,68 @@ def create_app() -> Flask:
     app.register_blueprint(study_bp)
     app.register_blueprint(feedback_bp)
 
-    @app.route("/api/health", methods=["GET"])
-    @app.route("/health", methods=["GET"])
-    def health():
-        return jsonify({
-            "status": "ok",
-            "service": "GapFinder AI Backend",
-            "security": "hardened",
-            "environment": "production" if is_production else "development",
-            "db_backend": "postgresql" if raw_db_url.startswith("postgresql") else "sqlite",
-        })
+    db_state = {"initialized": False, "last_error": None}
 
-    with app.app_context():
+    def _redact_db_error(err: Exception) -> str:
+        msg = str(err)
+        return re.sub(r"://([^:@]+):([^@]+)@", r"://\1:***@", msg)[:280]
+
+    def _ensure_db_initialized() -> None:
+        if db_state["initialized"]:
+            return
+        from sqlalchemy import inspect, text
+        db.create_all()
+        cols = [c["name"] for c in inspect(db.engine).get_columns("users")]
+        if "auth_provider" not in cols:
+            db.session.execute(text("ALTER TABLE users ADD COLUMN auth_provider VARCHAR(32) DEFAULT 'local'"))
+        if "avatar_url" not in cols:
+            db.session.execute(text("ALTER TABLE users ADD COLUMN avatar_url VARCHAR(512)"))
+        db.session.commit()
+        db_state["initialized"] = True
+        db_state["last_error"] = None
+
+    @app.before_request
+    def init_db_lazily():
+        if request.path in {"/api/health", "/health"} or db_state["initialized"]:
+            return
         try:
-            db.create_all()
-            from sqlalchemy import inspect, text
-            cols = [c["name"] for c in inspect(db.engine).get_columns("users")]
-            if "auth_provider" not in cols:
-                db.session.execute(text("ALTER TABLE users ADD COLUMN auth_provider VARCHAR(32) DEFAULT 'local'"))
-            if "avatar_url" not in cols:
-                db.session.execute(text("ALTER TABLE users ADD COLUMN avatar_url VARCHAR(512)"))
-            db.session.commit()
+            _ensure_db_initialized()
         except Exception as e:
             try:
                 db.session.rollback()
             except Exception:
                 pass
-            print(f"[GapFinder DB Warning]: {e}")
+            db_state["last_error"] = _redact_db_error(e)
+            print(f"[GapFinder DB Warning]: {db_state['last_error']}")
+
+    @app.route("/api/health", methods=["GET"])
+    @app.route("/health", methods=["GET"])
+    def health():
+        db_connected = db_state["initialized"]
+        db_error = db_state["last_error"]
+        if not db_connected:
+            try:
+                _ensure_db_initialized()
+                db_connected = True
+                db_error = None
+            except Exception as e:
+                try:
+                    db.session.rollback()
+                except Exception:
+                    pass
+                db_error = _redact_db_error(e)
+                db_state["last_error"] = db_error
+        payload = {
+            "status": "ok",
+            "service": "GapFinder AI Backend",
+            "security": "hardened",
+            "environment": "production" if is_production else "development",
+            "db_backend": "postgresql" if raw_db_url.startswith("postgresql") else "sqlite",
+            "db_connected": db_connected,
+        }
+        if db_error:
+            payload["db_error"] = db_error
+        return jsonify(payload)
 
     # Ensure both /api/* and stripped /* paths route properly in serverless environments
     class ApiFallbackMiddleware:
